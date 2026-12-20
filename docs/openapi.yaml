@@ -1,0 +1,1383 @@
+openapi: 3.0.3
+info:
+  title: Certify API
+  version: 1.0.0
+  description: |
+    REST API маркетплейса безопасной перепродажи подарочных сертификатов Certify (MVP).
+
+    * Деньги — целые числа в копейках (850000 = 8 500 ₽).
+    * Даты — ISO 8601 с часовым поясом.
+    * Авторизация — `Authorization: Bearer <access_token>` (JWT, 15 минут).
+    * Методы, которые создают сделку или двигают деньги, принимают заголовок `Idempotency-Key`.
+servers:
+  - url: https://api.certify.ru/api/v1
+    description: Production
+  - url: http://localhost:8000/api/v1
+    description: Локальная разработка
+tags:
+  - name: Auth
+    description: Регистрация, вход, токены, подтверждение телефона
+  - name: Profile
+    description: Профиль, карты для выплат, уведомления
+  - name: Catalog
+    description: Магазины и каталог сертификатов
+  - name: Listings
+    description: Объявления продавца
+  - name: Deals
+    description: Безопасная сделка
+  - name: Disputes
+    description: Споры
+  - name: Webhooks
+    description: Входящие события платёжного сервиса
+  - name: Admin
+    description: Модерация и администрирование (веб-панель)
+
+security:
+  - bearerAuth: []
+
+paths:
+  # ---------------- Auth ----------------
+  /auth/register:
+    post:
+      tags: [Auth]
+      summary: Регистрация по e-mail (F-01, UC-01)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password, accept_terms]
+              properties:
+                email: { type: string, format: email, example: anastasia@example.com }
+                password: { type: string, minLength: 8, example: "Str0ng-pass" }
+                accept_terms: { type: boolean, example: true }
+                referral_code: { type: string, nullable: true, example: "ANA7K2" }
+      responses:
+        "201":
+          description: Аккаунт создан, на почту отправлен 6-значный код
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user_id: { type: string, format: uuid }
+                  code_expires_in_sec: { type: integer, example: 600 }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+  /auth/email/verify:
+    post:
+      tags: [Auth]
+      summary: Подтверждение e-mail кодом, выдача токенов (F-01)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, code]
+              properties:
+                email: { type: string, format: email }
+                code: { type: string, pattern: "^[0-9]{6}$", example: "482913" }
+      responses:
+        "200": { $ref: "#/components/responses/Tokens" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Вход по e-mail и паролю (F-03, UC-02)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+                device_name: { type: string, example: "iPhone 13" }
+      responses:
+        "200": { $ref: "#/components/responses/Tokens" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: Аккаунт заблокирован
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Обмен refresh-токена на новую пару (ротация)
+      description: Старый refresh-токен гасится. Повторное использование погашенного токена завершает все сессии пользователя.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              properties:
+                refresh_token: { type: string }
+      responses:
+        "200": { $ref: "#/components/responses/Tokens" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Выход с текущего устройства
+      responses:
+        "204": { description: "Сессия завершена" }
+  /auth/logout-all:
+    post:
+      tags: [Auth]
+      summary: Выход со всех устройств (US-07)
+      responses:
+        "204": { description: "Все сессии завершены" }
+  /auth/password/forgot:
+    post:
+      tags: [Auth]
+      summary: Код для сброса пароля
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, format: email }
+      responses:
+        "202": { description: "Если аккаунт существует, код отправлен на почту" }
+  /auth/password/reset:
+    post:
+      tags: [Auth]
+      summary: Новый пароль по коду; завершает все остальные сессии
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, code, new_password]
+              properties:
+                email: { type: string, format: email }
+                code: { type: string }
+                new_password: { type: string, minLength: 8 }
+      responses:
+        "204": { description: "Пароль изменён" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+  /auth/phone/send-code:
+    post:
+      tags: [Auth]
+      summary: SMS-код на телефон (F-02); не больше 3 SMS в час
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone]
+              properties:
+                phone: { type: string, example: "+79131234567" }
+      responses:
+        "202":
+          description: SMS отправлено
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  resend_after_sec: { type: integer, example: 60 }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+  /auth/phone/verify:
+    post:
+      tags: [Auth]
+      summary: Подтверждение телефона — роль «участник сделок» (F-02)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone, code]
+              properties:
+                phone: { type: string }
+                code: { type: string, pattern: "^[0-9]{4}$" }
+      responses:
+        "200": { $ref: "#/components/responses/Tokens" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  # ---------------- Profile ----------------
+  /me:
+    get:
+      tags: [Profile]
+      summary: Свой профиль
+      responses:
+        "200":
+          description: Профиль
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+    patch:
+      tags: [Profile]
+      summary: Изменить имя и настройки уведомлений
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                display_name: { type: string, maxLength: 50 }
+                notify_push: { type: boolean }
+                notify_email: { type: boolean }
+      responses:
+        "200":
+          description: Обновлённый профиль
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+  /users/{id}:
+    get:
+      tags: [Profile]
+      summary: Публичный профиль (F-25)
+      security: []
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200":
+          description: Профиль
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PublicUser" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /users/{id}/reviews:
+    get:
+      tags: [Profile]
+      summary: Отзывы о пользователе (F-25)
+      security: []
+      parameters:
+        - { $ref: "#/components/parameters/Id" }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: Отзывы
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Review" } }
+                  next_cursor: { type: string, nullable: true }
+  /me/payout-methods:
+    get:
+      tags: [Profile]
+      summary: Карты для выплат (F-04)
+      responses:
+        "200":
+          description: Список карт
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/PayoutMethod" }
+    post:
+      tags: [Profile]
+      summary: Привязать карту по токену из виджета ЮKassa (UC-09)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [provider_token]
+              properties:
+                provider_token: { type: string, description: "Токен карты, полученный в форме ЮKassa" }
+      responses:
+        "201":
+          description: Карта привязана
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PayoutMethod" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+  /me/payout-methods/{id}:
+    delete:
+      tags: [Profile]
+      summary: Отвязать карту
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "204": { description: "Карта отвязана" }
+  /me/payouts:
+    get:
+      tags: [Profile]
+      summary: История выплат (F-17)
+      parameters:
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: Выплаты
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Payout" } }
+                  next_cursor: { type: string, nullable: true }
+  /me/referral:
+    get:
+      tags: [Profile]
+      summary: Реферальная ссылка и начисления (F-06)
+      responses:
+        "200":
+          description: Реферальная программа
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  link: { type: string, example: "https://certify.ru/r/ANA7K2" }
+                  invited_count: { type: integer }
+                  rewards_available: { type: integer, description: "Число продаж со сниженной комиссией" }
+  /me/devices:
+    post:
+      tags: [Profile]
+      summary: Регистрация push-токена (F-05)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [platform, push_token]
+              properties:
+                platform: { type: string, enum: [ios, android] }
+                push_token: { type: string }
+      responses:
+        "204": { description: "Токен сохранён" }
+  /me/notifications:
+    get:
+      tags: [Profile]
+      summary: Лента уведомлений
+      parameters:
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: Уведомления
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string, format: uuid }
+                        type: { type: string, example: deal.paid }
+                        title: { type: string }
+                        body: { type: string }
+                        payload: { type: object }
+                        read_at: { type: string, format: date-time, nullable: true }
+                        created_at: { type: string, format: date-time }
+                  next_cursor: { type: string, nullable: true }
+
+  # ---------------- Catalog ----------------
+  /stores:
+    get:
+      tags: [Catalog]
+      summary: Справочник магазинов (F-08)
+      security: []
+      parameters:
+        - { name: q, in: query, schema: { type: string }, description: "Поиск по названию" }
+        - { name: category, in: query, schema: { $ref: "#/components/schemas/StoreCategory" } }
+      responses:
+        "200":
+          description: Магазины
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Store" }
+  /stores/{id}/price-hint:
+    get:
+      tags: [Catalog]
+      summary: Подсказка цены — медианная скидка за 90 дней (F-13)
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200":
+          description: Подсказка
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  median_discount_percent: { type: number, example: 14 }
+                  sales_count: { type: integer, example: 37 }
+                  median_days_to_sell: { type: number, example: 2.5 }
+  /listings:
+    get:
+      tags: [Catalog]
+      summary: Каталог проверенных сертификатов (F-07, F-08, UC-03)
+      security: []
+      parameters:
+        - { name: store_id, in: query, schema: { type: string, format: uuid } }
+        - { name: category, in: query, schema: { $ref: "#/components/schemas/StoreCategory" } }
+        - { name: face_min, in: query, schema: { type: integer }, description: "Номинал от, коп." }
+        - { name: face_max, in: query, schema: { type: integer }, description: "Номинал до, коп." }
+        - { name: min_discount, in: query, schema: { type: integer, minimum: 0, maximum: 50 }, description: "Скидка от, %" }
+        - { name: expires_after, in: query, schema: { type: string, format: date } }
+        - name: sort
+          in: query
+          schema: { type: string, enum: [discount_desc, price_asc, expires_asc, newest], default: discount_desc }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: Объявления в статусе active
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/ListingCard" } }
+                  next_cursor: { type: string, nullable: true }
+    post:
+      tags: [Listings]
+      summary: Разместить сертификат (F-11, F-12, UC-04)
+      description: Код шифруется сразу при приёме. Если у магазина есть интеграция, проверка идёт через API (до 10 секунд), иначе — в очередь модератора.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ListingCreate" }
+      responses:
+        "201":
+          description: Объявление создано и отправлено на проверку
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: string, format: uuid }
+                  status: { $ref: "#/components/schemas/ListingStatus" }
+                  commission: { type: integer, example: 85000 }
+                  payout_amount: { type: integer, example: 765000 }
+                  verification:
+                    type: object
+                    properties:
+                      method: { type: string, enum: [api, moderator] }
+                      expected_within_sec: { type: integer, example: 10 }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+  /listings/{id}:
+    get:
+      tags: [Catalog]
+      summary: Карточка сертификата (F-09)
+      security: []
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200":
+          description: Карточка
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ListingCard" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      tags: [Listings]
+      summary: Изменить цену (F-15, UC-10)
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [price]
+              properties:
+                price: { type: integer, example: 800000 }
+      responses:
+        "200":
+          description: Цена изменена
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MyListing" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+  /listings/{id}/withdraw:
+    post:
+      tags: [Listings]
+      summary: Снять с продажи (F-15)
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200":
+          description: Объявление снято
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MyListing" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /me/listings:
+    get:
+      tags: [Listings]
+      summary: Мои объявления со статусом проверки (F-14)
+      parameters:
+        - { name: status, in: query, schema: { $ref: "#/components/schemas/ListingStatus" } }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: Объявления
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/MyListing" } }
+                  next_cursor: { type: string, nullable: true }
+  /uploads:
+    post:
+      tags: [Listings]
+      summary: Presigned URL для загрузки файла сертификата или скриншота спора
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [purpose, content_type, size]
+              properties:
+                purpose: { type: string, enum: [certificate, dispute] }
+                content_type: { type: string, enum: [image/jpeg, image/png, application/pdf] }
+                size: { type: integer, maximum: 10485760 }
+      responses:
+        "201":
+          description: Ссылка для загрузки (PUT, 10 минут)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  upload_url: { type: string }
+                  file_key: { type: string, example: "disputes/9a2c/screen1.jpg" }
+
+  # ---------------- Deals ----------------
+  /deals:
+    post:
+      tags: [Deals]
+      summary: Бронь и создание платежа (F-18, UC-06)
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [listing_id]
+              properties:
+                listing_id: { type: string, format: uuid }
+      responses:
+        "201":
+          description: Сделка в статусе reserved, ссылка на оплату
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Deal" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+  /me/deals:
+    get:
+      tags: [Deals]
+      summary: Мои покупки и продажи (F-21)
+      parameters:
+        - { name: role, in: query, required: true, schema: { type: string, enum: [buyer, seller] } }
+        - { name: status, in: query, schema: { $ref: "#/components/schemas/DealStatus" } }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: Сделки
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Deal" } }
+                  next_cursor: { type: string, nullable: true }
+  /deals/{id}:
+    get:
+      tags: [Deals]
+      summary: Статус сделки и таймеры (только стороны сделки)
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200":
+          description: Сделка
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Deal" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /deals/{id}/code:
+    get:
+      tags: [Deals]
+      summary: Код сертификата (F-19)
+      description: |
+        Только покупатель сделки в статусах paid, disputed, completed. Каждый вызов пишет в журнал
+        событие `code.revealed`. Ответ отдаётся с `Cache-Control: no-store`.
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200":
+          description: Код
+          headers:
+            Cache-Control: { schema: { type: string, example: no-store } }
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code: { type: string, example: "MV-4421-8890-1173" }
+                  pin: { type: string, nullable: true, example: "5521" }
+                  file_url: { type: string, nullable: true, description: "Временная ссылка на файл, 5 минут" }
+                  confirm_deadline: { type: string, format: date-time }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /deals/{id}/confirm:
+    post:
+      tags: [Deals]
+      summary: «Код сработал» — завершение сделки и выплата (F-20, UC-07)
+      parameters:
+        - { $ref: "#/components/parameters/Id" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      responses:
+        "200":
+          description: Сделка завершена
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Deal" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /deals/{id}/cancel:
+    post:
+      tags: [Deals]
+      summary: Отменить неоплаченную бронь
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200":
+          description: Сделка отменена, объявление вернулось в каталог
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Deal" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /deals/{id}/dispute:
+    post:
+      tags: [Disputes]
+      summary: Открыть спор «код не работает» (F-22, UC-08)
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, enum: [redeemed, invalid, lower_balance, other] }
+                comment: { type: string, maxLength: 1000 }
+                attachment_keys: { type: array, items: { type: string }, maxItems: 5 }
+      responses:
+        "201":
+          description: Спор открыт, выплата заморожена
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Dispute" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+  /deals/{id}/review:
+    post:
+      tags: [Deals]
+      summary: Отзыв второй стороне (F-24, UC-12)
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [score]
+              properties:
+                score: { type: integer, minimum: 1, maximum: 5 }
+                text: { type: string, maxLength: 500 }
+      responses:
+        "201":
+          description: Отзыв сохранён
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Review" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /disputes/{id}:
+    get:
+      tags: [Disputes]
+      summary: Спор с перепиской (стороны сделки и модератор)
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200":
+          description: Спор
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Dispute" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /disputes/{id}/messages:
+    post:
+      tags: [Disputes]
+      summary: Сообщение и доказательства в споре (F-23)
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text: { type: string, maxLength: 2000 }
+                attachment_keys: { type: array, items: { type: string }, maxItems: 5 }
+      responses:
+        "201":
+          description: Сообщение добавлено
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DisputeMessage" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  # ---------------- Webhooks ----------------
+  /webhooks/yookassa:
+    post:
+      tags: [Webhooks]
+      summary: События ЮKassa (платежи, выплаты, возвраты)
+      description: |
+        Принимается только с IP-адресов ЮKassa. Статус объекта перепроверяется запросом к API ЮKassa.
+        Повторное событие обрабатывается идемпотентно по `object.id`.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                type: { type: string, example: notification }
+                event:
+                  type: string
+                  enum: [payment.waiting_for_capture, payment.succeeded, payment.canceled, payout.succeeded, payout.canceled, refund.succeeded]
+                object: { type: object }
+      responses:
+        "200": { description: "Событие принято" }
+
+  # ---------------- После запуска (приоритет C) ----------------
+  /me/subscription:
+    post:
+      tags: [Profile]
+      summary: Оформить подписку Pro, 199 ₽ в месяц (F-36, UC-16)
+      responses:
+        "201":
+          description: Ссылка на подтверждение автоплатежа
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  confirmation_url: { type: string }
+    delete:
+      tags: [Profile]
+      summary: Отменить автопродление Pro
+      responses:
+        "204": { description: Pro действует до конца оплаченного периода }
+  /listings/{id}/boost:
+    post:
+      tags: [Listings]
+      summary: Поднять объявление на 24 часа (только Pro)
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200": { description: Объявление поднято }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /me/store-subscriptions/{store_id}:
+    parameters:
+      - { name: store_id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [Profile]
+      summary: Подписаться на новые сертификаты магазина (F-37)
+      responses:
+        "204": { description: Подписка оформлена }
+    delete:
+      tags: [Profile]
+      summary: Отписаться от магазина
+      responses:
+        "204": { description: Подписка отменена }
+
+  # ---------------- Admin ----------------
+  /admin/verification-queue:
+    get:
+      tags: [Admin]
+      summary: Очередь ручной проверки (F-26, UC-05)
+      parameters:
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: Объявления в статусе on_check без автопроверки
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/MyListing" } }
+                  next_cursor: { type: string, nullable: true }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /admin/listings/{id}/take:
+    post:
+      tags: [Admin]
+      summary: Взять объявление в работу на 30 минут
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200": { description: "Закреплено за модератором" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /admin/listings/{id}/code:
+    get:
+      tags: [Admin]
+      summary: Код для ручной проверки (только взятое в работу; запись в журнал)
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200":
+          description: Код
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code: { type: string }
+                  pin: { type: string, nullable: true }
+                  file_url: { type: string, nullable: true }
+                  balance_check_url: { type: string }
+  /admin/listings/{id}/approve:
+    post:
+      tags: [Admin]
+      summary: Одобрить объявление
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200":
+          description: Объявление опубликовано
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MyListing" }
+  /admin/listings/{id}/reject:
+    post:
+      tags: [Admin]
+      summary: Отклонить с причиной
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, enum: [redeemed, balance_mismatch, expired, not_found, fraud_suspected, other] }
+                comment: { type: string }
+                escalate_to_block: { type: boolean, default: false }
+      responses:
+        "200":
+          description: Объявление отклонено
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MyListing" }
+  /admin/disputes:
+    get:
+      tags: [Admin]
+      summary: Список споров (F-27)
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [open, waiting_seller, in_review, resolved] }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: Споры
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Dispute" } }
+                  next_cursor: { type: string, nullable: true }
+  /admin/disputes/{id}/recheck:
+    post:
+      tags: [Admin]
+      summary: Повторный запрос остатка в API магазина
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200":
+          description: Ответ магазина
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StoreCheckResult" }
+  /admin/disputes/{id}/resolve:
+    post:
+      tags: [Admin]
+      summary: Решение по спору
+      parameters:
+        - { $ref: "#/components/parameters/Id" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [resolution, text]
+              properties:
+                resolution: { type: string, enum: [buyer, seller, partial] }
+                refund_amount: { type: integer, description: "Для partial — сумма возврата покупателю, коп." }
+                text: { type: string }
+      responses:
+        "200":
+          description: Спор решён, деньги распределены
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: string, format: uuid }
+                  status: { type: string, example: resolved }
+                  deal_status: { $ref: "#/components/schemas/DealStatus" }
+                  refund: { type: integer, example: 200000 }
+                  payout: { type: integer, example: 585000 }
+  /admin/users/{id}/block:
+    post:
+      tags: [Admin]
+      summary: Блокировка или предупреждение (F-28, UC-13)
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, reason]
+              properties:
+                kind: { type: string, enum: [warning, block] }
+                reason: { type: string }
+                duration_days: { type: integer, nullable: true, description: "NULL — навсегда" }
+      responses:
+        "200": { description: "Применено" }
+  /admin/users/{id}/unblock:
+    post:
+      tags: [Admin]
+      summary: Снять блокировку
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200": { description: "Блокировка снята" }
+  /admin/users/{id}/role:
+    patch:
+      tags: [Admin]
+      summary: Назначить роль (только администратор, F-31)
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role: { type: string, enum: [user, moderator, admin] }
+      responses:
+        "200": { description: "Роль изменена" }
+  /admin/stores:
+    get:
+      tags: [Admin]
+      summary: Справочник магазинов (F-29)
+      responses:
+        "200":
+          description: Магазины, включая неактивные
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/StoreAdmin" }
+    post:
+      tags: [Admin]
+      summary: Добавить магазин (UC-15)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/StoreAdmin" }
+      responses:
+        "201":
+          description: Магазин добавлен
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StoreAdmin" }
+  /admin/stores/{id}:
+    patch:
+      tags: [Admin]
+      summary: Изменить магазин
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/StoreAdmin" }
+      responses:
+        "200":
+          description: Магазин изменён
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StoreAdmin" }
+  /admin/stores/{id}/test-integration:
+    post:
+      tags: [Admin]
+      summary: Тестовый запрос к API магазина
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200":
+          description: Результат
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  latency_ms: { type: integer }
+                  error: { type: string, nullable: true }
+  /admin/settings:
+    get:
+      tags: [Admin]
+      summary: Параметры площадки (F-30)
+      responses:
+        "200":
+          description: Параметры
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Settings" }
+    patch:
+      tags: [Admin]
+      summary: Изменить параметры (запись в журнал)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Settings" }
+      responses:
+        "200":
+          description: Параметры
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Settings" }
+  /admin/reports/summary:
+    get:
+      tags: [Admin]
+      summary: Сделки, споры и доход за период (F-32)
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+      responses:
+        "200":
+          description: Сводка
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deals_completed: { type: integer }
+                  turnover: { type: integer, description: "Оборот, коп." }
+                  commission: { type: integer, description: "Комиссия, коп." }
+                  disputes_opened: { type: integer }
+                  disputes_for_buyer: { type: integer }
+                  listings_rejected: { type: integer }
+  /admin/audit-log:
+    get:
+      tags: [Admin]
+      summary: Журнал действий (F-33)
+      parameters:
+        - { name: entity_type, in: query, schema: { type: string, enum: [listing, deal, dispute, user, settings, store] } }
+        - { name: entity_id, in: query, schema: { type: string, format: uuid } }
+        - { name: actor_id, in: query, schema: { type: string, format: uuid } }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: Записи журнала
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/AuditEntry" } }
+                  next_cursor: { type: string, nullable: true }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    Cursor:
+      name: cursor
+      in: query
+      schema: { type: string }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: { type: string, format: uuid }
+  responses:
+    Tokens:
+      description: Пара токенов
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Tokens" }
+    BadRequest:
+      description: Неверные данные или код
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    Unauthorized:
+      description: Нет токена, токен истёк или неверный пароль
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    Forbidden:
+      description: Нет прав (роль или телефон не подтверждён)
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    NotFound:
+      description: Не найдено (в том числе чужой объект)
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    Conflict:
+      description: Конфликт состояния (уже забронировано, дубль кода, спор уже открыт)
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    Unprocessable:
+      description: Нарушено бизнес-правило
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    TooManyRequests:
+      description: Превышен лимит запросов
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code: { type: string, example: listing_not_available }
+            message: { type: string, example: Сертификат уже забронирован другим покупателем }
+            details: { type: object }
+    Tokens:
+      type: object
+      properties:
+        access_token: { type: string }
+        access_expires_in: { type: integer, example: 900 }
+        refresh_token: { type: string }
+        refresh_expires_in: { type: integer, example: 2592000 }
+    Me:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        phone: { type: string, nullable: true }
+        phone_verified: { type: boolean }
+        display_name: { type: string }
+        role: { type: string, enum: [user, moderator, admin] }
+        rating: { type: number, nullable: true, example: 4.9 }
+        deals_count: { type: integer }
+        notify_push: { type: boolean }
+        notify_email: { type: boolean }
+    PublicUser:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        display_name: { type: string, example: Анастасия }
+        rating: { type: number, nullable: true, example: 4.9 }
+        reviews_count: { type: integer, example: 11 }
+        deals_count: { type: integer, example: 12 }
+        phone_verified: { type: boolean, example: true }
+        member_since: { type: string, format: date }
+    StoreCategory:
+      type: string
+      enum: [electronics, beauty, clothes, home, marketplace, sport, kids, other]
+    Store:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, example: М.Видео }
+        category: { $ref: "#/components/schemas/StoreCategory" }
+        logo_url: { type: string }
+        has_pin: { type: boolean }
+        auto_verification: { type: boolean, description: "Есть интеграция с API магазина" }
+    StoreAdmin:
+      allOf:
+        - $ref: "#/components/schemas/Store"
+        - type: object
+          properties:
+            code_pattern: { type: string, example: "^MV-\\d{4}-\\d{4}-\\d{4}$" }
+            integration: { type: string, nullable: true, example: mvideo_v1 }
+            integration_credentials: { type: object, writeOnly: true }
+            balance_check_url: { type: string }
+            is_active: { type: boolean }
+    ListingStatus:
+      type: string
+      enum: [draft, on_check, active, reserved, sold, rejected, withdrawn, expired]
+    ListingCreate:
+      type: object
+      required: [store_id, face_value, balance, expires_on, price]
+      properties:
+        store_id: { type: string, format: uuid }
+        code: { type: string, description: "Код сертификата; обязателен, если нет file_key" }
+        pin: { type: string, nullable: true }
+        file_key: { type: string, nullable: true, description: "Ключ загруженного файла из /uploads" }
+        face_value: { type: integer, minimum: 50000, maximum: 5000000, example: 1000000 }
+        balance: { type: integer, example: 1000000 }
+        expires_on: { type: string, format: date, example: "2027-03-31" }
+        price: { type: integer, example: 850000 }
+    ListingCard:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        store: { $ref: "#/components/schemas/Store" }
+        face_value: { type: integer }
+        balance: { type: integer }
+        price: { type: integer }
+        discount_percent: { type: integer, example: 15 }
+        expires_on: { type: string, format: date }
+        status: { $ref: "#/components/schemas/ListingStatus" }
+        verification:
+          type: object
+          properties:
+            method: { type: string, enum: [api, moderator] }
+            verified_at: { type: string, format: date-time }
+        seller: { $ref: "#/components/schemas/PublicUser" }
+    MyListing:
+      allOf:
+        - $ref: "#/components/schemas/ListingCard"
+        - type: object
+          properties:
+            commission: { type: integer }
+            payout_amount: { type: integer }
+            reject_reason: { type: string, nullable: true }
+            views_count: { type: integer }
+            created_at: { type: string, format: date-time }
+    DealStatus:
+      type: string
+      enum: [reserved, paid, completed, disputed, refunded, cancelled]
+    Deal:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        listing: { $ref: "#/components/schemas/ListingCard" }
+        role: { type: string, enum: [buyer, seller] }
+        status: { $ref: "#/components/schemas/DealStatus" }
+        amount: { type: integer, example: 850000 }
+        commission: { type: integer, description: "Видна только продавцу, example: 85000" }
+        payout_amount: { type: integer, description: "Видна только продавцу, example: 765000" }
+        reserved_until: { type: string, format: date-time, nullable: true }
+        code_revealed_at: { type: string, format: date-time, nullable: true }
+        confirm_deadline: { type: string, format: date-time, nullable: true }
+        completed_at: { type: string, format: date-time, nullable: true }
+        payment:
+          type: object
+          nullable: true
+          properties:
+            confirmation_url: { type: string }
+        dispute_id: { type: string, format: uuid, nullable: true }
+    Payout:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        deal_id: { type: string, format: uuid }
+        amount: { type: integer }
+        card_mask: { type: string, example: "•••• 4417" }
+        status: { type: string, enum: [pending, sent, succeeded, failed] }
+        created_at: { type: string, format: date-time }
+    PayoutMethod:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        card_mask: { type: string, example: "•••• 4417" }
+        is_default: { type: boolean }
+    Dispute:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        deal_id: { type: string, format: uuid }
+        reason: { type: string, enum: [redeemed, invalid, lower_balance, other] }
+        status: { type: string, enum: [open, waiting_seller, in_review, resolved] }
+        seller_deadline: { type: string, format: date-time }
+        store_check_result: { $ref: "#/components/schemas/StoreCheckResult" }
+        resolution: { type: string, enum: [buyer, seller, partial], nullable: true }
+        refund_amount: { type: integer, nullable: true }
+        resolution_text: { type: string, nullable: true }
+        messages: { type: array, items: { $ref: "#/components/schemas/DisputeMessage" } }
+    DisputeMessage:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        author_role: { type: string, enum: [buyer, seller, moderator] }
+        text: { type: string }
+        attachments: { type: array, items: { type: string, description: "Временная ссылка" } }
+        created_at: { type: string, format: date-time }
+    StoreCheckResult:
+      type: object
+      nullable: true
+      properties:
+        checked_at: { type: string, format: date-time }
+        status: { type: string, enum: [valid, redeemed, not_found, error] }
+        balance: { type: integer, nullable: true }
+        last_redeemed_at: { type: string, format: date-time, nullable: true }
+    Review:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        author: { $ref: "#/components/schemas/PublicUser" }
+        score: { type: integer, minimum: 1, maximum: 5 }
+        text: { type: string }
+        created_at: { type: string, format: date-time }
+    Settings:
+      type: object
+      properties:
+        commission_rate: { type: number, example: 0.10 }
+        reservation_minutes: { type: integer, example: 15 }
+        confirm_window_hours: { type: integer, example: 72 }
+        seller_dispute_answer_hours: { type: integer, example: 48 }
+        face_value_min: { type: integer, example: 50000 }
+        face_value_max: { type: integer, example: 5000000 }
+        price_min_share: { type: number, example: 0.5 }
+        min_days_to_expiry: { type: integer, example: 7 }
+        daily_purchase_limit: { type: integer, example: 5 }
+        expiry_reminder_days: { type: array, items: { type: integer }, example: [14, 3] }
+    AuditEntry:
+      type: object
+      properties:
+        id: { type: integer }
+        at: { type: string, format: date-time }
+        actor_id: { type: string, format: uuid, nullable: true }
+        action: { type: string, example: code.revealed }
+        entity_type: { type: string }
+        entity_id: { type: string, format: uuid }
+        details: { type: object }
