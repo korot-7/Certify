@@ -1,0 +1,36 @@
+import type { ThemeConfig } from 'antd'
+
+export const theme: ThemeConfig = {
+  token: {
+    colorPrimary: '#3B3BD8',
+    colorSuccess: '#0B7A55',
+    colorWarning: '#8A4B00',
+    colorError: '#C2272D',
+    colorText: '#141826',
+    colorTextSecondary: '#4A5163',
+    colorTextTertiary: '#6B7183',
+    colorBorder: '#E3E5EC',
+    colorBgLayout: '#F6F7FB',
+    colorSuccessBg: '#E3F4EC',
+    colorSuccessBorder: '#B5E0CB',
+    colorWarningBg: '#FDF0DC',
+    colorWarningBorder: '#F3D3A3',
+    colorErrorBg: '#FDECEC',
+    colorErrorBorder: '#F5C2C4',
+    colorInfoBg: '#EEEEFD',
+    colorInfoBorder: '#C9C9F6',
+    colorInfo: '#3B3BD8',
+    borderRadius: 8,
+    borderRadiusLG: 16,
+    fontFamily: "Inter, system-ui, -apple-system, 'Segoe UI', sans-serif",
+    fontSize: 14,
+    controlHeightLG: 52,
+  },
+  components: {
+    Button: { borderRadius: 12, borderRadiusLG: 12, fontWeight: 600 },
+    Card: { borderRadiusLG: 16 },
+    Layout: { siderBg: '#141826', headerBg: '#ffffff' },
+    Menu: { darkItemBg: '#141826', darkItemSelectedBg: '#3B3BD8' },
+    Tag: { borderRadiusSM: 999 },
+  },
+}
