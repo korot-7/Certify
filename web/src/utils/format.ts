@@ -138,6 +138,7 @@ export const ACTION_LABELS: Record<string, string> = {
   'refund.succeeded': 'Возврат покупателю прошёл',
   'payment.declined': 'Банк отклонил оплату',
   'payment.late_refunded': 'Поздняя оплата возвращена',
+  'payment.retried': 'Повторная попытка оплаты',
   'payout_method.bound': 'Карта для выплат привязана',
   'payout_method.removed': 'Карта для выплат удалена',
   'store.integration_tested': 'Проверка интеграции магазина',

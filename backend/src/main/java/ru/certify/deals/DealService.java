@@ -291,6 +291,23 @@ public class DealService {
     }
 
     @Transactional
+    public DealView retryPayment(UUID userId, UUID dealId, String returnUrl) {
+        DealRow deal = forParty(userId, dealId);
+        if (!deal.buyerId().equals(userId)) {
+            throw Errors.forbidden("buyer_only", "Оплатить может только покупатель");
+        }
+        if (!"reserved".equals(deal.status()) || deal.reservedUntil() == null || deal.reservedUntil().isBefore(Time.now())) {
+            throw Errors.conflict("reservation_expired", "Бронь уже не действует");
+        }
+        PaymentService.PaymentRow current = payments.forDeal(deal.id()).orElse(null);
+        if (current == null || "failed".equals(current.status())) {
+            payments.createForDeal(deal.id(), deal.amount(), deal.number(), safeReturnUrl(returnUrl));
+            audit.log(userId, "payment.retried", "deal", deal.id(), Map.of());
+        }
+        return view(get(deal.id()), userId);
+    }
+
+    @Transactional
     public DealView cancel(UUID userId, UUID dealId) {
         DealRow deal = forParty(userId, dealId);
         if (!deal.buyerId().equals(userId)) {
@@ -357,6 +374,9 @@ public class DealService {
             return;
         }
         DealRow deal = get(payment.dealId());
+        if ("pending".equals(payment.status())) {
+            payments.setStatus(payment.id(), "failed");
+        }
         audit.system("payment.declined", "deal", deal.id(), Map.of("provider_payment_id", providerPaymentId));
         if ("reserved".equals(deal.status())) {
             notifications.notify(deal.buyerId(), "deal.payment_declined", "Оплата не прошла",

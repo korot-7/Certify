@@ -63,6 +63,14 @@ public class DealController {
         return deals.confirm(CurrentUser.get().id(), id);
     }
 
+    public record PayRequest(String returnUrl) {
+    }
+
+    @PostMapping("/deals/{id}/pay")
+    public DealView pay(@PathVariable UUID id, @RequestBody(required = false) PayRequest request) {
+        return deals.retryPayment(CurrentUser.get().id(), id, request == null ? null : request.returnUrl());
+    }
+
     @PostMapping("/deals/{id}/cancel")
     public DealView cancel(@PathVariable UUID id) {
         return deals.cancel(CurrentUser.get().id(), id);
