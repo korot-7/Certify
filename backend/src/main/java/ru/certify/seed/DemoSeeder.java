@@ -125,13 +125,13 @@ public class DemoSeeder implements ApplicationRunner {
     }
 
     private void seed() {
-        UUID admin = user("admin@certify.local", "Admin12345!", "Администратор", "admin", null, "ADMIN1");
-        UUID moderator = user("moderator@certify.local", "Moder12345!", "Ольга (модератор)", "moderator", null, "MODER1");
-        UUID anastasia = user("anastasia@certify.local", "Demo12345!", "Анастасия", "user", "+79130000001", "ANA7K2");
-        UUID ivan = user("ivan@certify.local", "Demo12345!", "Иван", "user", "+79130000002", "IVAN42");
-        UUID maria = user("maria@certify.local", "Demo12345!", "Мария", "user", "+79130000003", "MARIA7");
-        UUID petr = user("petr@certify.local", "Demo12345!", "Пётр", "user", "+79130000004", "PETR55");
-        UUID olga = user("new@certify.local", "Demo12345!", "Новый пользователь", "user", null, "NEW777");
+        UUID admin = user("admin@gmail.com", "12345", "Администратор", "admin", null, "ADMIN1");
+        UUID moderator = user("moder@gmail.com", "12345", "Ольга (модератор)", "moderator", null, "MODER1");
+        UUID anastasia = user("user1@gmail.com", "12345", "Анастасия", "user", "+79130000001", "ANA7K2");
+        UUID ivan = user("user2@gmail.com", "12345", "Иван", "user", "+79130000002", "IVAN42");
+        UUID maria = user("user3@gmail.com", "12345", "Мария", "user", "+79130000003", "MARIA7");
+        UUID petr = user("user4@gmail.com", "12345", "Пётр", "user", "+79130000004", "PETR55");
+        UUID olga = user("user5@gmail.com", "12345", "Новый пользователь", "user", null, "NEW777");
         jdbc.sql("UPDATE users SET referred_by = :a WHERE id = :o").param("a", anastasia).param("o", olga).update();
         jdbc.sql("INSERT INTO referrals (inviter_id, invitee_id) VALUES (:a, :o)").param("a", anastasia).param("o", olga).update();
 

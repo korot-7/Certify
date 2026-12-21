@@ -6,7 +6,7 @@ import { useAuth } from '../../auth/AuthContext'
 import { BrandMark } from '../../components/ui'
 
 export default function LoginPage() {
-  const { me, login, ready } = useAuth()
+  const { me, login, logout, ready } = useAuth()
   const navigate = useNavigate()
   const [error, setError] = useState<string | null>(null)
   const [needTotp, setNeedTotp] = useState(false)
@@ -18,7 +18,12 @@ export default function LoginPage() {
     setLoading(true)
     setError(null)
     try {
-      await login(values.email.trim(), values.password, values.totp)
+      const profile = await login(values.email.trim(), values.password, values.totp)
+      if (profile.role === 'user') {
+        await logout()
+        setError('Панель доступна только модераторам и администраторам')
+        return
+      }
       navigate('/panel', { replace: true })
     } catch (e) {
       if (e instanceof ApiError && (e.code === 'totp_required' || e.code === 'invalid_totp')) {
@@ -51,7 +56,7 @@ export default function LoginPage() {
         {error && <Alert type="error" showIcon message={error} style={{ marginBottom: 16 }} />}
         <Form layout="vertical" onFinish={submit} requiredMark={false} size="large">
           <Form.Item name="email" label="E-mail" rules={[{ required: true, message: 'Укажите e-mail' }]}>
-            <Input autoComplete="username" placeholder="moderator@certify.local" />
+            <Input autoComplete="username" placeholder="moder@gmail.com" />
           </Form.Item>
           <Form.Item name="password" label="Пароль" rules={[{ required: true, message: 'Укажите пароль' }]}>
             <Input.Password autoComplete="current-password" />
