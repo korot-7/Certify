@@ -145,7 +145,7 @@ public class MockYooKassaController {
         } catch (ApiException e) {
             return cardForm(returnUrl, e.getMessage());
         }
-        if (returnUrl != null && (returnUrl.startsWith("certify://") || returnUrl.startsWith("http://localhost"))) {
+        if (returnUrl != null && (returnUrl.startsWith("certify://") || returnUrl.startsWith("http://") || returnUrl.startsWith("https://"))) {
             URI target = UriComponentsBuilder.fromUriString(returnUrl).queryParam("token", token).build().toUri();
             return ResponseEntity.status(HttpStatus.SEE_OTHER).header(HttpHeaders.LOCATION, target.toString()).build();
         }

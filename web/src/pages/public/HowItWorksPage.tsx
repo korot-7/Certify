@@ -1,4 +1,4 @@
-import { useParams } from 'react-router-dom'
+import { Link, useParams } from 'react-router-dom'
 import { Alert } from 'antd'
 import { SafeDealSteps, ShieldIcon } from '../../components/ui'
 
@@ -18,7 +18,12 @@ export default function HowItWorksPage() {
           type="success"
           showIcon
           message={`Вас пригласили в Certify. Код приглашения: ${code.toUpperCase()}`}
-          description="Укажите его при регистрации в мобильном приложении — пригласивший получит сниженную комиссию на продажи."
+          description={
+            <>
+              Укажите его при регистрации — пригласивший получит сниженную комиссию на продажи.{' '}
+              <Link to={`/register?ref=${code.toUpperCase()}`}>Зарегистрироваться</Link>
+            </>
+          }
         />
       )}
       <div className="card" style={{ padding: 32 }}>

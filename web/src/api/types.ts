@@ -75,6 +75,15 @@ export interface Me {
   display_name: string
   role: 'user' | 'moderator' | 'admin'
   status: string
+  rating: number | null
+  reviews_count: number
+  deals_count: number
+  notify_push: boolean
+  notify_email: boolean
+  referral_code: string | null
+  commission_discounts: number
+  unread_notifications: number | null
+  payout_card_mask: string | null
 }
 
 export interface Tokens {
@@ -229,4 +238,93 @@ export interface ModerationReview {
   author: string
   target: string
   deal_number: number
+}
+
+export interface Deal {
+  id: string
+  number: number
+  listing: MyListing
+  role: 'buyer' | 'seller'
+  status: string
+  amount: number
+  commission: number | null
+  payout_amount: number | null
+  payout_status: string | null
+  reserved_until: string | null
+  code_revealed_at: string | null
+  confirm_deadline: string | null
+  completed_at: string | null
+  completion_type: string | null
+  payment: { confirmation_url: string | null; status: string | null } | null
+  dispute_id: string | null
+  dispute_status: string | null
+  counterparty: PublicUser | null
+  can_review: boolean
+  review_left: boolean
+  created_at: string
+}
+
+export interface CodeView {
+  code: string | null
+  pin: string | null
+  file_url: string | null
+  confirm_deadline: string | null
+}
+
+export interface PriceHint {
+  median_discount_percent: number | null
+  sales_count: number
+  median_days_to_sell: number | null
+}
+
+export interface CreateListingResult {
+  id: string
+  status: string
+  commission: number
+  payout_amount: number
+  commission_rate: number
+}
+
+export interface PayoutMethod {
+  id: string
+  card_mask: string
+  is_default: boolean
+}
+
+export interface Payout {
+  id: string
+  deal_id: string | null
+  deal_number: number | null
+  amount: number
+  card_mask: string | null
+  status: string
+  attempts: number
+  last_error: string | null
+  created_at: string
+}
+
+export interface Referral {
+  code: string
+  link: string
+  invited_count: number
+  rewarded_count: number
+  rewards_available: number
+}
+
+export interface SessionInfo {
+  id: string
+  device_name: string | null
+  ip: string | null
+  created_at: string
+  current: boolean
+}
+
+export interface AppNotification {
+  id: string
+  type: string
+  title: string
+  body: string
+  payload: Record<string, unknown>
+  read_at: string | null
+  created_at: string
 }

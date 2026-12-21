@@ -18,6 +18,10 @@ import StaffPage from './pages/panel/StaffPage'
 import ReportsPage from './pages/panel/ReportsPage'
 import AuditPage from './pages/panel/AuditPage'
 import PanelHome from './pages/panel/PanelHome'
+import { ClientLoginPage, ForgotPage, PhonePage, RegisterPage, VerifyEmailPage } from './pages/client/AuthPages'
+import { DealPage, DealsPage, DisputePage, OpenDisputePage, PaymentReturnPage } from './pages/client/DealPages'
+import { NotificationsPage, ProfilePage } from './pages/client/AccountPages'
+import SellPage from './pages/client/SellPage'
 
 export default function App() {
   return (
@@ -28,6 +32,19 @@ export default function App() {
         <Route path="users/:id" element={<SellerPage />} />
         <Route path="how-it-works" element={<HowItWorksPage />} />
         <Route path="r/:code" element={<HowItWorksPage />} />
+        <Route path="login" element={<ClientLoginPage />} />
+        <Route path="register" element={<RegisterPage />} />
+        <Route path="verify-email" element={<VerifyEmailPage />} />
+        <Route path="forgot" element={<ForgotPage />} />
+        <Route path="phone" element={<PhonePage />} />
+        <Route path="sell" element={<SellPage />} />
+        <Route path="deals" element={<DealsPage />} />
+        <Route path="deals/:id" element={<DealPage />} />
+        <Route path="deals/:id/dispute" element={<OpenDisputePage />} />
+        <Route path="disputes/:id" element={<DisputePage />} />
+        <Route path="notifications" element={<NotificationsPage />} />
+        <Route path="profile" element={<ProfilePage />} />
+        <Route path="payment-return" element={<PaymentReturnPage />} />
       </Route>
       <Route path="panel/login" element={<LoginPage />} />
       <Route path="panel" element={<PanelLayout />}>

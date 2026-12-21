@@ -1,8 +1,11 @@
-import { useEffect, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
-import { Alert, Skeleton } from 'antd'
+import { useEffect, useMemo, useState } from 'react'
+import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Alert, Button, Skeleton } from 'antd'
 import { api, ApiError } from '../../api/client'
-import type { ListingCard } from '../../api/types'
+import type { Deal, ListingCard } from '../../api/types'
+import { useAuth } from '../../auth/AuthContext'
+import { errorText } from '../../utils/errors'
+import { goToPayment, paymentReturnUrl } from '../client/DealPages'
 import ListingCardView from '../../components/ListingCardView'
 import { Avatar, Badge, SafeDealSteps, ShieldIcon, StoreLogo } from '../../components/ui'
 import { CATEGORY_LABELS, date, plural, rub } from '../../utils/format'
@@ -12,6 +15,11 @@ export default function ListingPage() {
   const [listing, setListing] = useState<ListingCard | null>(null)
   const [similar, setSimilar] = useState<ListingCard[]>([])
   const [error, setError] = useState<string | null>(null)
+  const [buyError, setBuyError] = useState<string | null>(null)
+  const [buying, setBuying] = useState(false)
+  const { me } = useAuth()
+  const navigate = useNavigate()
+  const idempotencyKey = useMemo(() => crypto.randomUUID(), [])
 
   useEffect(() => {
     setListing(null)
@@ -38,6 +46,37 @@ export default function ListingPage() {
 
   const seller = listing.seller
   const available = listing.status === 'active'
+  const mine = me?.id === seller.id
+  const staff = me !== null && me.role !== 'user'
+
+  const buy = async () => {
+    if (!me) {
+      navigate(`/login?next=${encodeURIComponent(`/listings/${listing.id}`)}`)
+      return
+    }
+    if (!me.phone_verified) {
+      navigate(`/phone?next=${encodeURIComponent(`/listings/${listing.id}`)}`)
+      return
+    }
+    setBuying(true)
+    setBuyError(null)
+    try {
+      const deal = await api<Deal>('/deals', {
+        method: 'POST',
+        body: { listing_id: listing.id, return_url: paymentReturnUrl() },
+        headers: { 'Idempotency-Key': idempotencyKey },
+      })
+      if (deal.payment?.confirmation_url) goToPayment(deal.id, deal.payment.confirmation_url)
+      else navigate(`/deals/${deal.id}`)
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'phone_not_verified') {
+        navigate(`/phone?next=${encodeURIComponent(`/listings/${listing.id}`)}`)
+        return
+      }
+      setBuyError(errorText(e))
+      setBuying(false)
+    }
+  }
 
   return (
     <div>
@@ -77,9 +116,7 @@ export default function ListingPage() {
               <div className="trust-banner" style={{ marginTop: 16 }}>
                 <ShieldIcon />
                 <div>
-                  <div style={{ fontWeight: 600 }}>
-                    {listing.verification.method === 'api' ? 'Проверено через магазин' : 'Проверено модератором Certify'}
-                  </div>
+                  <div style={{ fontWeight: 600 }}>{listing.verification.method === 'api' ? 'Проверено через магазин' : 'Проверено модератором Certify'}</div>
                   <div style={{ fontSize: 14 }}>
                     {date(listing.verification.verified_at)} · остаток {rub(listing.balance)} подтверждён
                   </div>
@@ -96,7 +133,11 @@ export default function ListingPage() {
             )}
           </div>
 
-          <Link to={`/users/${seller.id}`} className="card" style={{ display: 'flex', gap: 14, alignItems: 'center', color: 'inherit', textDecoration: 'none' }}>
+          <Link
+            to={`/users/${seller.id}`}
+            className="card"
+            style={{ display: 'flex', gap: 14, alignItems: 'center', color: 'inherit', textDecoration: 'none' }}
+          >
             <Avatar name={seller.display_name} />
             <div style={{ flex: 1 }}>
               <div style={{ fontWeight: 600 }}>{seller.display_name}</div>
@@ -118,15 +159,25 @@ export default function ListingPage() {
         </div>
 
         <aside className="card" style={{ position: 'sticky', top: 92 }}>
-          <div className="caption">Купить в приложении</div>
+          <div className="caption">Безопасная покупка</div>
           <div className="display" style={{ margin: '8px 0 16px' }}>
             {rub(listing.price)}
           </div>
-          {available ? (
+          {buyError && <Alert type="error" showIcon message={buyError} style={{ marginBottom: 12 }} />}
+          {mine ? (
+            <Alert
+              type="info"
+              showIcon
+              message="Это ваш сертификат"
+              description={<Link to="/deals?tab=listings">Управлять в «Мои сделки → Объявления»</Link>}
+            />
+          ) : staff ? (
+            <Alert type="info" showIcon message="Сотрудники не могут покупать сертификаты" />
+          ) : available ? (
             <>
-              <a className="btn btn-primary" style={{ width: '100%' }} href={`certify://listings/${listing.id}`}>
+              <Button type="primary" size="large" block loading={buying} onClick={buy} style={{ height: 52 }}>
                 Купить за {rub(listing.price)}
-              </a>
+              </Button>
               <p className="secondary" style={{ textAlign: 'center', margin: '12px 0 0' }}>
                 Бронь на 15 минут · оплата картой или СБП
               </p>
@@ -135,8 +186,7 @@ export default function ListingPage() {
             <Alert type="info" showIcon message="Сертификат сейчас забронирован другим покупателем" />
           )}
           <div className="secondary" style={{ marginTop: 20, borderTop: '1px solid var(--line)', paddingTop: 16 }}>
-            Покупка доступна в мобильном приложении Certify: установите его, войдите и откройте этот сертификат — ссылка откроется в приложении
-            автоматически.
+            Деньги удерживаются, пока вы не проверите код в магазине. Если код не сработает — откройте спор, и мы вернём деньги.
           </div>
         </aside>
       </div>

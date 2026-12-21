@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { api, ApiError, onSessionExpired, refreshSession, setAccessToken } from '../api/client'
+import { api, onSessionExpired, refreshSession, setAccessToken } from '../api/client'
 import type { Me, Tokens } from '../api/types'
 
 const IDLE_LIMIT_MS = 30 * 60 * 1000
@@ -8,7 +8,10 @@ interface AuthState {
   me: Me | null
   ready: boolean
   login: (email: string, password: string, totp?: string) => Promise<Me>
+  acceptTokens: (tokens: Tokens) => Promise<Me>
+  reloadMe: () => Promise<Me | null>
   logout: () => Promise<void>
+  logoutAll: () => Promise<void>
 }
 
 const AuthContext = createContext<AuthState | null>(null)
@@ -23,6 +26,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setMe(profile)
     return profile
   }, [])
+
+  const reloadMe = useCallback(async () => {
+    try {
+      return await loadMe()
+    } catch {
+      return null
+    }
+  }, [loadMe])
 
   useEffect(() => {
     onSessionExpired(() => {
@@ -42,8 +53,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setMe(null)
   }, [])
 
+  const logoutAll = useCallback(async () => {
+    await api('/auth/logout-all', { method: 'POST' }).catch(() => null)
+    setAccessToken(null)
+    setMe(null)
+  }, [])
+
+  const isStaff = me !== null && me.role !== 'user'
+
   useEffect(() => {
-    if (!me) return
+    if (!isStaff) return
     const touch = () => {
       lastActivity.current = Date.now()
     }
@@ -58,28 +77,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       events.forEach((e) => window.removeEventListener(e, touch))
       window.clearInterval(timer)
     }
-  }, [me, logout])
+  }, [isStaff, logout])
+
+  const acceptTokens = useCallback(
+    async (tokens: Tokens) => {
+      setAccessToken(tokens.access_token)
+      lastActivity.current = Date.now()
+      return loadMe()
+    },
+    [loadMe],
+  )
 
   const login = useCallback(
     async (email: string, password: string, totp?: string) => {
       const tokens = await api<Tokens>('/auth/login', {
         method: 'POST',
         auth: false,
-        body: { email, password, totp_code: totp || undefined, device_name: 'Веб-панель Certify' },
+        body: { email, password, totp_code: totp || undefined, device_name: 'Сайт Certify' },
       })
-      setAccessToken(tokens.access_token)
-      const profile = await loadMe()
-      if (profile.role === 'user') {
-        await logout()
-        throw new ApiError(403, 'not_staff', 'Панель доступна только модераторам и администраторам')
-      }
-      lastActivity.current = Date.now()
-      return profile
+      return acceptTokens(tokens)
     },
-    [loadMe, logout],
+    [acceptTokens],
   )
 
-  const value = useMemo(() => ({ me, ready, login, logout }), [me, ready, login, logout])
+  const value = useMemo(
+    () => ({ me, ready, login, acceptTokens, reloadMe, logout, logoutAll }),
+    [me, ready, login, acceptTokens, reloadMe, logout, logoutAll],
+  )
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }
 
