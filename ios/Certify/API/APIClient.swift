@@ -231,7 +231,7 @@ final class APIClient {
 
     func withdraw(_ id: String) async throws -> Listing { try await call("POST", "/listings/\(id)/withdraw") }
 
-    func acceptBalance(_ id: String) async throws -> Listing { try await call("POST", "/listings/\(id)/accept-balance") }
+    func acceptBalance(_ id: String, price: Int) async throws -> Listing { try await call("POST", "/listings/\(id)/accept-balance", body: ["price": price]) }
 
     func upload(purpose: String, data: Data) async throws -> String {
         let ticket: UploadTicket = try await call("POST", "/uploads", body: ["purpose": purpose, "content_type": "image/jpeg", "size": data.count])

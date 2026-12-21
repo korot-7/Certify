@@ -233,7 +233,7 @@ fun MyListingCard(state: AppState, listing: Listing, onChanged: () -> Unit) {
             Spacer(Modifier.height(8.dp))
             PrimaryButton("Опубликовать с остатком ${rub(listing.apiBalance)}", onClick = {
                 scope.launch {
-                    try { state.api.acceptBalance(listing.id); onChanged() } catch (e: Exception) { error = e.userMessage() }
+                    try { state.api.acceptBalance(listing.id, listing.price * (listing.apiBalance ?: listing.balance) / listing.balance / 100 * 100); onChanged() } catch (e: Exception) { error = e.userMessage() }
                 }
             })
         }

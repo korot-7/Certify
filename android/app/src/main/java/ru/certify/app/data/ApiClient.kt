@@ -259,7 +259,7 @@ class ApiClient(private val store: SessionStore) {
 
     suspend fun withdraw(id: String): Listing = post("/listings/$id/withdraw")
 
-    suspend fun acceptBalance(id: String): Listing = post("/listings/$id/accept-balance")
+    suspend fun acceptBalance(id: String, price: Long): Listing = post("/listings/$id/accept-balance", buildJsonObject { put("price", price) })
 
     suspend fun upload(purpose: String, contentType: String, bytes: ByteArray): String {
         val ticket = post<UploadTicket>("/uploads", buildJsonObject {

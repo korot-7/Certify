@@ -136,7 +136,8 @@ struct MyListingCard: View {
                 }
                 if listing.status == "draft", let apiBalance = listing.apiBalance {
                     BannerView(tone: .warning, title: "Магазин вернул другой остаток: \(Fmt.rub(apiBalance))", text: "Опубликуйте с этим остатком или снимите объявление", icon: nil)
-                    PrimaryButton(title: "Опубликовать с остатком \(Fmt.rub(apiBalance))") { act { _ = try await state.api.acceptBalance(listing.id) } }
+                    let newPrice = listing.price * apiBalance / max(listing.balance, 1) / 100 * 100
+                    PrimaryButton(title: "Опубликовать за \(Fmt.rub(newPrice))") { act { _ = try await state.api.acceptBalance(listing.id, price: newPrice) } }
                 }
                 if listing.status == "active" || listing.status == "draft" {
                     if editing {
